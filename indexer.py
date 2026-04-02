@@ -1,1 +1,169 @@
+import os
+import time
+import sqlite3
+import logging
+from typing import List, Optional, Tuple
+import chromadb
+from chromadb.api.models.Collection import Collection
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
+import ollama
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+class DatabaseManager:
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        self._init_db()
+
+    def _init_db(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS processing_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    file_path TEXT UNIQUE,
+                    status TEXT DEFAULT 'pending',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+
+    def enqueue_file(self, file_path: str) -> None:
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO processing_queue (file_path) VALUES (?)",
+                    (file_path,)
+                )
+        except sqlite3.Error as e:
+            logging.error(f"Database error during enqueue: {e}")
+
+    def get_next_pending(self) -> Optional[Tuple[int, str]]:
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT id, file_path FROM processing_queue WHERE status = 'pending' LIMIT 1"
+            )
+            return cursor.fetchone()
+
+    def mark_completed(self, task_id: int) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE processing_queue SET status = 'completed' WHERE id = ?",
+                (task_id,)
+            )
+
+    def mark_failed(self, task_id: int) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE processing_queue SET status = 'failed' WHERE id = ?",
+                (task_id,)
+            )
+
+class AIProcessor:
+    def __init__(self, vision_model: str, embed_model: str):
+        self.vision_model = vision_model
+        self.embed_model = embed_model
+
+    def process_image(self, file_path: str) -> Tuple[str, List[float]]:
+        # Vision analysis to generate descriptive text
+        vision_res = ollama.generate(
+            model=self.vision_model,
+            images=[file_path],
+            prompt="Analyze this screenshot. Describe UI elements, text, and visual context.",
+            keep_alive=0
+        )
+        description = vision_res["response"]
+
+        # Generate embedding from description
+        embed_res = ollama.embeddings(
+            model=self.embed_model,
+            prompt=description,
+            keep_alive=0
+        )
+        embedding = embed_res["embedding"]
+
+        return description, embedding
+
+class ScreenshotHandler(FileSystemEventHandler):
+    def __init__(self, db_manager: DatabaseManager):
+        self.db_manager = db_manager
+
+    def on_created(self, event):
+        if not event.is_directory and event.src_path.lower().endswith((".png", ".jpg", ".jpeg")):
+            logging.info(f"New file detected: {event.src_path}")
+            self.db_manager.enqueue_file(event.src_path)
+
+class IndexerService:
+    def __init__(self, watch_dir: str, db_path: str, chroma_path: str):
+        self.watch_dir = os.path.abspath(watch_dir)
+        self.db_manager = DatabaseManager(db_path)
+        self.ai_processor = AIProcessor(
+            vision_model="moondream", 
+            embed_model="nomic-embed-text"
+        )
+        
+        self.chroma_client = chromadb.PersistentClient(path=chroma_path)
+        self.collection = self.chroma_client.get_or_create_collection(name="screenshots")
+
+    def sync_filesystem(self) -> None:
+        """Startup sweep to identify files added while offline."""
+        if not os.path.exists(self.watch_dir):
+            os.makedirs(self.watch_dir)
+            
+        logging.info("Synchronizing filesystem...")
+        for root, _, files in os.walk(self.watch_dir):
+            for file in files:
+                if file.lower().endswith((".png", ".jpg", ".jpeg")):
+                    self.db_manager.enqueue_file(os.path.join(root, file))
+
+    def run_worker(self) -> None:
+        """Main consumer loop."""
+        while True:
+            task = self.db_manager.get_next_pending()
+            if task:
+                task_id, file_path = task
+                try:
+                    logging.info(f"Processing task {task_id}: {file_path}")
+                    description, embedding = self.ai_processor.process_image(file_path)
+                    
+                    self.collection.add(
+                        ids=[str(task_id)],
+                        embeddings=[embedding],
+                        documents=[description],
+                        metadatas=[{"file_path": file_path}]
+                    )
+                    
+                    self.db_manager.mark_completed(task_id)
+                    logging.info(f"Task {task_id} indexed successfully")
+                except Exception as e:
+                    logging.error(f"Error processing task {task_id}: {e}")
+                    self.db_manager.mark_failed(task_id)
+            else:
+                time.sleep(2)
+
+    def start(self) -> None:
+        self.sync_filesystem()
+        
+        observer = Observer()
+        observer.schedule(ScreenshotHandler(self.db_manager), self.watch_dir, recursive=False)
+        observer.start()
+        
+        logging.info(f"Monitoring started on: {self.watch_dir}")
+        try:
+            self.run_worker()
+        except KeyboardInterrupt:
+            observer.stop()
+            logging.info("Service shutting down")
+        observer.join()
+
+if __name__ == "__main__":
+    service = IndexerService(
+        watch_dir="./MyScreenshots",
+        db_path="queue.db",
+        chroma_path="./chroma_db"
+    )
+    service.start()
