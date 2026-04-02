@@ -1,0 +1,16 @@
+# macOS system files
+.DS_Store
+
+# Python virtual environment
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# LOCAL DATA 
+queue.db
+chroma_db/
+MyScreenshots/
+
+# Environment variables
+.env
