@@ -126,23 +126,52 @@ class IndexerService:
         self.chroma_client = chromadb.PersistentClient(path=chroma_path)
         self.collection = self.chroma_client.get_or_create_collection(name="screenshots")
 
-    def sync_filesystem(self) -> None:
-        """Startup sweep to identify files added while offline."""
+    def sync_and_recover(self) -> None:
+        """Startup sweep: identify files added while offline and recover incomplete tasks."""
         if not os.path.exists(self.watch_dir):
             os.makedirs(self.watch_dir)
-            
-        logging.info("Synchronizing filesystem...")
+            logging.info(f"Created watch directory: {self.watch_dir}")
+        
+        logging.info("Synchronizing filesystem and recovering incomplete tasks...")
+        
+        # Reset any incomplete tasks from previous runs
+        self._recovery_count = self.db_manager.reset_incomplete_tasks()
+        
+        # Discover new files since last run
         for root, _, files in os.walk(self.watch_dir):
             for file in files:
                 if file.lower().endswith((".png", ".jpg", ".jpeg")):
                     self.db_manager.enqueue_file(os.path.join(root, file))
+        
+        if self._recovery_count > 0:
+            logging.info(f"Service recovery complete. {self._recovery_count} task(s) re-queued for processing.")
+
+    def _check_ollama_connectivity(self) -> bool:
+        """Pre-flight connectivity check for the worker loop."""
+        try:
+            ollama.list()
+            return True
+        except Exception as e:
+            logging.warning(f"Ollama service unreachable: {e}. Will retry in 5 seconds...")
+            return False
 
     def run_worker(self) -> None:
-        """Main consumer loop."""
+        """Main consumer loop with connectivity guard and automatic retry."""
         while True:
+            # Connectivity guard: ensure Ollama is available before processing
+            if not self._check_ollama_connectivity():
+                time.sleep(5)
+                continue
+            
             task = self.db_manager.get_next_pending()
             if task:
                 task_id, file_path = task
+                # Sanity check: verify file exists before attempting to process
+                if not os.path.exists(file_path):
+                    logging.warning(f"Task {task_id} skipped: File no longer exists at {file_path}")
+                    self.db_manager.update_task_status(task_id, "abandoned")
+                    continue
+                
                 try:
                     logging.info(f"Processing task {task_id}: {file_path}")
                     description, embedding = self.ai_processor.process_image(file_path)
