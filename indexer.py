@@ -206,10 +206,24 @@ class IndexerService:
             logging.info("Service shutting down")
         observer.join()
 
+def check_ollama_status() -> bool:
+    """Verifies that the Ollama service is reachable before starting."""
+    try:
+        ollama.list()
+        return True
+    except Exception:
+        logging.error("Ollama service is not running. Please run 'ollama serve' first.")
+        return False
+
 if __name__ == "__main__":
+    if not check_ollama_status():
+        exit(1)
+
     service = IndexerService(
         watch_dir="./MyScreenshots",
         db_path="queue.db",
         chroma_path="./chroma_db"
     )
+    
+    # Ensures the system processes existing backlog before starting the watcher
     service.start()
