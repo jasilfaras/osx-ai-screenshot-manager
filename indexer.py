@@ -183,16 +183,16 @@ class IndexerService:
                         metadatas=[{"file_path": file_path}]
                     )
                     
-                    self.db_manager.mark_completed(task_id)
+                    self.db_manager.update_task_status(task_id, "completed")
                     logging.info(f"Task {task_id} indexed successfully")
                 except Exception as e:
                     logging.error(f"Error processing task {task_id}: {e}")
-                    self.db_manager.mark_failed(task_id)
+                    self.db_manager.update_task_status(task_id, "failed")
             else:
                 time.sleep(2)
 
     def start(self) -> None:
-        self.sync_filesystem()
+        self.sync_and_recover()
         
         observer = Observer()
         observer.schedule(ScreenshotHandler(self.db_manager), self.watch_dir, recursive=False)
