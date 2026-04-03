@@ -49,19 +49,36 @@ class DatabaseManager:
             )
             return cursor.fetchone()
 
-    def mark_completed(self, task_id: int) -> None:
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                "UPDATE processing_queue SET status = 'completed' WHERE id = ?",
-                (task_id,)
-            )
+    def update_task_status(self, task_id: int, status: str) -> None:
+        """Updates task status with validation. Valid statuses: 'pending', 'completed', 'failed', 'processing', 'abandoned'."""
+        valid_statuses = {'pending', 'completed', 'failed', 'processing', 'abandoned'}
+        if status not in valid_statuses:
+            logging.warning(f"Invalid status '{status}' for task {task_id}. Ignoring.")
+            return
+        
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE processing_queue SET status = ? WHERE id = ?",
+                    (status, task_id)
+                )
+                logging.debug(f"Task {task_id} status updated to '{status}'")
+        except sqlite3.Error as e:
+            logging.error(f"Database error updating task {task_id} status: {e}")
 
-    def mark_failed(self, task_id: int) -> None:
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                "UPDATE processing_queue SET status = 'failed' WHERE id = ?",
-                (task_id,)
-            )
+    def reset_incomplete_tasks(self) -> int:
+        """Resets all incomplete tasks (non-'completed') back to 'pending' for retry."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute(
+                    "UPDATE processing_queue SET status = 'pending' WHERE status != 'completed'"
+                )
+                affected_rows = cursor.rowcount
+                logging.info(f"Recovery: Reset {affected_rows} incomplete task(s) to pending status")
+                return affected_rows
+        except sqlite3.Error as e:
+            logging.error(f"Database error during recovery: {e}")
+            return 0
 
 class AIProcessor:
     def __init__(self, vision_model: str, embed_model: str):
