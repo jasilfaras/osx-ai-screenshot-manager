@@ -15,6 +15,9 @@ MyScreenshots/
 # Environment variables
 .env
 
+# Local helper scripts
+start-*.sh
+
 # Created by https://www.toptal.com/developers/gitignore/api/python,node,macos,visualstudiocode
 # Edit at https://www.toptal.com/developers/gitignore?templates=python,node,macos,visualstudiocode
 
@@ -25,7 +28,8 @@ MyScreenshots/
 .LSOverride
 
 # Icon must end with two \r
-Icon
+Icon
+
 
 # Thumbnails
 ._*

@@ -2,6 +2,7 @@ import logging
 import httpx
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +17,8 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Pydantic models
 class SearchRequest(BaseModel):
@@ -61,7 +64,7 @@ async def initialize_search_engine() -> None:
     global search_engine
     try:
         search_engine = SearchEngine(
-            chroma_path="./chroma_db",
+            chroma_path=str(PROJECT_ROOT / "chroma_db"),
             collection_name="screenshots",
             embed_model="nomic-embed-text"
         )
@@ -94,13 +97,11 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configure CORS for Tauri and local development
+# Configure CORS for local development
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:1420",
         "http://localhost:5173",
-        "tauri://localhost",
     ],
     allow_credentials=True,
     allow_methods=["*"],

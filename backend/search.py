@@ -1,6 +1,7 @@
 import os
 import logging
 from typing import List, Dict, Any, Optional
+from pathlib import Path
 import chromadb
 from chromadb.api.models.Collection import Collection
 import ollama
@@ -56,8 +57,10 @@ class SearchEngine:
         return formatted_results
 
 def run_search_interface():
+    project_root = Path(__file__).resolve().parent.parent
+
     engine = SearchEngine(
-        chroma_path="./chroma_db",
+        chroma_path=str(project_root / "chroma_db"),
         collection_name="screenshots",
         embed_model="nomic-embed-text"
     )

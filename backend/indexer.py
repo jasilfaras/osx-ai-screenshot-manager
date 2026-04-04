@@ -3,6 +3,7 @@ import time
 import sqlite3
 import logging
 from typing import List, Optional, Tuple
+from pathlib import Path
 import chromadb
 from chromadb.api.models.Collection import Collection
 from watchdog.observers import Observer
@@ -216,13 +217,15 @@ def check_ollama_status() -> bool:
         return False
 
 if __name__ == "__main__":
+    project_root = Path(__file__).resolve().parent.parent
+
     if not check_ollama_status():
         exit(1)
 
     service = IndexerService(
-        watch_dir="./MyScreenshots",
-        db_path="queue.db",
-        chroma_path="./chroma_db"
+        watch_dir=str(project_root / "MyScreenshots"),
+        db_path=str(project_root / "queue.db"),
+        chroma_path=str(project_root / "chroma_db")
     )
     
     # Ensures the system processes existing backlog before starting the watcher
